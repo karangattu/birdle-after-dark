@@ -128,6 +128,19 @@ describe('gameLogic', () => {
       expect(nearBird.clarity).toBeGreaterThan(fartherBird.clarity);
     });
 
+    it('swells monotonically from far to mid to near and stays zero beyond maxDistance', () => {
+      const target = [{ id: 'owl', x: 200, y: 100 }];
+      const [far] = getDirectionalBirdCallMix(50, 100, target, new Set(), { maxDistance: 200, maxVolume: 0.9 });
+      const [mid] = getDirectionalBirdCallMix(100, 100, target, new Set(), { maxDistance: 200, maxVolume: 0.9 });
+      const [near] = getDirectionalBirdCallMix(170, 100, target, new Set(), { maxDistance: 200, maxVolume: 0.9 });
+      const [beyond] = getDirectionalBirdCallMix(500, 100, target, new Set(), { maxDistance: 200, maxVolume: 0.9 });
+
+      expect(beyond.volume).toBe(0);
+      expect(far.volume).toBeGreaterThan(0);
+      expect(mid.volume).toBeGreaterThan(far.volume);
+      expect(near.volume).toBeGreaterThan(mid.volume);
+    });
+
     it('should pan birds left or right relative to the flashlight beam', () => {
       const [leftBird, rightBird] = getDirectionalBirdCallMix(
         150,

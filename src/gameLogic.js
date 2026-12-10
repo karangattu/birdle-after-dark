@@ -214,7 +214,7 @@ export function getDirectionalBirdCallMix(
     const deltaY = bird.y - spotlightY;
     const distance = Math.hypot(deltaX, deltaY);
     const clarity = clamp(1 - distance / maxDistance, 0, 1);
-    const volume = maxVolume * clarity * clarity;
+    const volume = maxVolume * Math.pow(clarity, 1.5);
     const pan = clamp(deltaX / panDistance, -1, 1) * maxPan;
 
     return {

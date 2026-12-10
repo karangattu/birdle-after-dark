@@ -737,38 +737,51 @@ p {
 }
 
 /* Initial widths - coordinates set via JS */
-#great_horned_owl { width: 120px; }
+#great_horned_owl { width: 116px; }
 #western_screech_owl {
-  --sprite-frame-width: 90px;
+  --sprite-frame-width: 102px;
   width: var(--sprite-frame-width);
 }
 #barn_owl {
-  --sprite-frame-width: 110px;
+  --sprite-frame-width: 116px;
   width: var(--sprite-frame-width);
-  /* Anchor the owl's body, rather than the transparent image corner. */
-  translate: -50% -40%;
-}
-#barn_owl.bird-sprite-flying {
-  translate: -50% -60%;
 }
 #common_poorwill {
-  --sprite-frame-width: 80px;
+  --sprite-frame-width: 96px;
   width: var(--sprite-frame-width);
 }
 
-/* Owl flight sprite sheets (6 frames, each frame is 2x taller than wide) */
+.bird-moving {
+  translate: -50% -50%;
+}
+
 .bird-sprite-flying {
-  height: calc(var(--sprite-frame-width) * 2);
+  height: var(--sprite-frame-width);
   width: var(--sprite-frame-width);
   background-repeat: no-repeat;
   background-position: 0 0;
-  background-size: calc(var(--sprite-frame-width) * 6) calc(var(--sprite-frame-width) * 2);
-  animation: bird-sprite-flap 0.72s steps(6) infinite;
+  background-size: calc(var(--sprite-frame-width) * 8) var(--sprite-frame-width);
+  animation: bird-sprite-flap 0.64s steps(8) infinite, bird-flight-bob 0.64s ease-in-out infinite;
 }
 
 @keyframes bird-sprite-flap {
   from { background-position-x: 0; }
-  to { background-position-x: calc(var(--sprite-frame-width) * -6); }
+  to { background-position-x: calc(var(--sprite-frame-width) * -8); }
+}
+
+@keyframes bird-flight-bob {
+  0%, 100% { translate: -50% calc(-50% - 4px); }
+  50% { translate: -50% calc(-50% + 4px); }
+}
+
+#game-container.is-paused .bird-sprite-flying {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bird-sprite-flying {
+    animation: bird-sprite-flap 0.64s steps(8) infinite;
+  }
 }
 
 .bird.found {
@@ -1852,10 +1865,10 @@ p {
     bottom: max(64px, calc(var(--safe-bottom) + 10px));
   }
 
-  #great_horned_owl { width: 104px; }
-  #western_screech_owl { --sprite-frame-width: 78px; }
+  #great_horned_owl { width: 96px; }
+  #western_screech_owl { --sprite-frame-width: 86px; }
   #barn_owl { --sprite-frame-width: 96px; }
-  #common_poorwill { --sprite-frame-width: 70px; }
+  #common_poorwill { --sprite-frame-width: 80px; }
 
   #timer {
     font-size: 2rem;

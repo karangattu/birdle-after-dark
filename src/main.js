@@ -4,7 +4,6 @@ import { registerSW } from 'virtual:pwa-register';
 import {
   calculateIdentificationScore,
   getBirdCandidateInBeam,
-  getDirectionalBirdCallMix,
   getEndGamePresentation,
   getFlashlightPositions,
   getNearestUnfoundBirdDistance,
@@ -29,7 +28,10 @@ import {
   writeInstallPromptDismissed,
 } from './installPrompt.js';
 import { initializeFieldGuide } from './fieldGuide.js';
-import { BIRD_CALL_MAX_VOLUME } from './birdAudio.js';
+import {
+  BIRD_CALL_PROXIMITY_MAX_GAIN,
+  createBirdCallAudioController,
+} from './birdAudio.js';
 import {
   fetchHighScore,
   fetchTopLeaderboard,
@@ -149,7 +151,8 @@ const ROUND_COUNTDOWN_GO_FREQUENCY = 990;
 const TIMER_WARN_THRESHOLD = 15;
 const TIMER_DANGER_THRESHOLD = 10;
 const BEAM_SMOOTHING_RATE = 18;
-const BEAM_AUDIO_UPDATE_INTERVAL = 0.15;
+const BEAM_AUDIO_UPDATE_INTERVAL = 0.05;
+const CANDIDATE_REFRESH_INTERVAL = 0.06;
 const CANDIDATE_REFRESH_MIN_MOVE_PX = 0.75;
 const SCORE_COUNT_UP_MS = 500;
 const WARM_TICK_FREQUENCY = 1200;
@@ -220,6 +223,7 @@ let renderedHandY = 0;
 let lastCandidateSpotX = null;
 let lastCandidateSpotY = null;
 let beamAudioAccumulator = 0;
+let candidateRefreshAccumulator = 0;
 let displayedScore = 0;
 let scoreAnimFrame = null;
 let roundGuesses = 0;
@@ -252,7 +256,14 @@ const birdSpriteSheets = {
     restingSrc: commonPoorwillRestingSrc,
   },
 };
-const birdCallNodes = new Map();
+const birdCallAudio = createBirdCallAudioController({
+  birdIds,
+  callSources: birdCallSources,
+  getAudioContext,
+  trackAudioElement: audio => trackGameAudioElement(audio, BIRD_AUDIO_ELEMENT_VOLUME),
+  ensureAudible: ensureGameAudioLevels,
+  onBlocked: () => showAudioTip(AUDIO_TIP_BLOCKED_MESSAGE, { persist: true }),
+});
 
 function getSafeStorage() {
   try {
@@ -528,6 +539,8 @@ function initializeMovingBirds() {
   const containerRect = gameContainer.getBoundingClientRect();
 
   getMovingBirdIds().forEach(id => {
+    const el = document.getElementById(id);
+    el?.classList.add('bird-moving');
     const horizontalOnly = HORIZONTAL_ONLY_BIRDS.has(id);
     const horizontal = horizontalOnly ? true : Math.random() > 0.5;
     const direction = Math.random() > 0.5 ? 1 : -1;
@@ -602,7 +615,7 @@ function startleMovingBird(id) {
 function checkMovingBirdDetection() {
   if (getMovingBirdIds().length === 0) return;
 
-  const birdsInfo = getBirdsInfo();
+  const birdsById = new Map(getMovingBirdsInfo().map(bird => [bird.id, bird]));
 
   getMovingBirdIds().forEach(id => {
     if (foundBirds.has(id)) return;
@@ -611,7 +624,7 @@ function checkMovingBirdDetection() {
 
     if (!isBirdStartlable(state)) return;
 
-    const birdInfo = birdsInfo.find(b => b.id === id);
+    const birdInfo = birdsById.get(id);
     if (!birdInfo) return;
 
     const dx = currentMouseX - birdInfo.x;
@@ -651,6 +664,14 @@ function startMovingBirdAnimation() {
     }
     updateMovingBirds(deltaTime);
     checkMovingBirdDetection();
+
+    if (movingBirdsState.size > 0) {
+      candidateRefreshAccumulator += deltaTime;
+      if (candidateRefreshAccumulator >= CANDIDATE_REFRESH_INTERVAL) {
+        candidateRefreshAccumulator = 0;
+        refreshBirdCandidate();
+      }
+    }
 
     animationFrameId = requestAnimationFrame(animate);
   };
@@ -1185,15 +1206,7 @@ function isAudioContextOffDuringPlay() {
 }
 
 function hasLowOrMutedGameAudio() {
-  const trackedAudio = [];
-
-  birdCallNodes.forEach(({ audio }) => {
-    trackedAudio.push(audio);
-  });
-
-  return trackedAudio.some(audio => (
-    audio.muted || audio.volume < LOW_MEDIA_VOLUME_THRESHOLD
-  ));
+  return birdCallAudio.hasLowOrMutedAudio(LOW_MEDIA_VOLUME_THRESHOLD);
 }
 
 function hasAudioOutputIssue() {
@@ -1236,11 +1249,9 @@ function ensureMediaElementAudible(audio, recommendedVolume) {
 }
 
 function ensureGameAudioLevels() {
-  let adjusted = false;
-
-  birdCallNodes.forEach(({ audio }) => {
-    adjusted = ensureMediaElementAudible(audio, BIRD_AUDIO_ELEMENT_VOLUME) || adjusted;
-  });
+  const adjusted = birdCallAudio.ensureAllAudible(audio => (
+    ensureMediaElementAudible(audio, BIRD_AUDIO_ELEMENT_VOLUME)
+  ));
 
   if (adjusted) {
     showAudioTip(AUDIO_TIP_BOOSTED_MESSAGE);
@@ -1283,58 +1294,7 @@ function getBirdCallHintDistance() {
     rect.height || window.innerHeight,
   );
 
-  return Math.max(260, Math.min(560, largestAxis * 0.44));
-}
-
-function initializeBirdCallAudio() {
-  if (birdCallNodes.size > 0) {
-    return getAudioContext();
-  }
-
-  const context = getAudioContext();
-
-  if (!context) {
-    return null;
-  }
-
-  birdIds.forEach(id => {
-    const audio = new Audio(birdCallSources[id]);
-    audio.loop = true;
-    audio.preload = 'auto';
-    trackGameAudioElement(audio, BIRD_AUDIO_ELEMENT_VOLUME);
-
-    const source = context.createMediaElementSource(audio);
-    const filter = context.createBiquadFilter();
-    const gain = context.createGain();
-    const panner = typeof context.createStereoPanner === 'function'
-      ? context.createStereoPanner()
-      : null;
-
-    filter.type = 'lowpass';
-    filter.frequency.value = 700;
-    filter.Q.value = 0.5;
-    gain.gain.value = 0;
-
-    source.connect(filter);
-    filter.connect(gain);
-
-    if (panner) {
-      panner.pan.value = 0;
-      gain.connect(panner);
-      panner.connect(context.destination);
-    } else {
-      gain.connect(context.destination);
-    }
-
-    birdCallNodes.set(id, {
-      audio,
-      filter,
-      gain,
-      panner,
-    });
-  });
-
-  return context;
+  return Math.max(360, Math.min(820, largestAxis * 0.65));
 }
 
 function getTutorialEffectiveFoundBirds() {
@@ -1342,7 +1302,7 @@ function getTutorialEffectiveFoundBirds() {
 }
 
 function updateBirdCallAudio() {
-  if (!audioContext || birdCallNodes.size === 0) {
+  if (birdCallAudio.getSize() === 0) {
     return;
   }
 
@@ -1350,82 +1310,35 @@ function updateBirdCallAudio() {
   const effectiveFoundBirds = isTutorialActive
     ? getTutorialEffectiveFoundBirds()
     : foundBirds;
-  const mixes = isPlaying && !isGuessing
-    ? getDirectionalBirdCallMix(
-      currentMouseX,
-      currentMouseY,
-      getMovingBirdsInfo(),
-      effectiveFoundBirds,
-      {
-        maxDistance: hintDistance,
-        maxVolume: BIRD_CALL_MAX_VOLUME,
-        maxPan: 0.62,
-        panDistance: hintDistance * 0.78,
-      },
-    )
-    : birdIds.map(id => ({ id, volume: 0, pan: 0, clarity: 0 }));
-  const mixById = new Map(mixes.map(mix => [mix.id, mix]));
-  const now = audioContext.currentTime;
 
-  birdCallNodes.forEach(({ filter, gain, panner }, id) => {
-    const mix = mixById.get(id) ?? { volume: 0, pan: 0, clarity: 0 };
-    const clarityFrequency = 700 + mix.clarity * 5600;
-
-    gain.gain.cancelScheduledValues(now);
-    gain.gain.setTargetAtTime(mix.volume, now, 0.16);
-    filter.frequency.cancelScheduledValues(now);
-    filter.frequency.setTargetAtTime(clarityFrequency, now, 0.18);
-
-    if (panner) {
-      panner.pan.cancelScheduledValues(now);
-      panner.pan.setTargetAtTime(mix.pan, now, 0.16);
-    }
+  birdCallAudio.update({
+    spotlightX: currentMouseX,
+    spotlightY: currentMouseY,
+    birdsInfo: getMovingBirdsInfo(),
+    foundBirdIds: effectiveFoundBirds,
+    maxDistance: hintDistance,
+    active: isPlaying && !isGuessing && !isPaused,
+    maxGain: BIRD_CALL_PROXIMITY_MAX_GAIN,
+    maxPan: 0.62,
+    panDistance: hintDistance * 0.78,
   });
 }
 
-function startBirdCalls() {
-  const context = initializeBirdCallAudio();
+function startBirdCalls({ resetTime = true } = {}) {
+  const context = birdCallAudio.start({
+    resetTime,
+    onResumed: reconcileAudioTip,
+  });
 
   if (!context) {
     return;
   }
 
-  ensureGameAudioLevels();
-
-  const resumePromise = context.resume?.();
-
-  if (resumePromise) {
-    resumePromise.then(reconcileAudioTip).catch(err => {
-      console.log('Audio context resume failed:', err);
-      showAudioTip(AUDIO_TIP_BLOCKED_MESSAGE, { persist: true });
-    });
-  }
-
-  birdCallNodes.forEach(({ audio }) => {
-    try {
-      audio.currentTime = 0;
-    } catch {
-      // Some browsers defer seeking until metadata is available.
-    }
-
-    const playPromise = audio.play();
-
-    if (playPromise) {
-      playPromise.catch(err => {
-        console.log('Bird call playback failed:', err);
-        showAudioTip(AUDIO_TIP_BLOCKED_MESSAGE, { persist: true });
-      });
-    }
-  });
-
   updateBirdCallAudio();
 }
 
 function pauseBirdCalls() {
-  birdCallNodes.forEach(({ audio, gain }) => {
-    gain.gain.value = 0;
-    audio.pause();
-  });
+  birdCallAudio.pause();
 }
 
 function playWarmTick() {
@@ -1752,6 +1665,7 @@ function rectsOverlap(firstRect, secondRect) {
 
 function startGame() {
   requestPortableFullscreen();
+  birdCallAudio.unlock({ startSilent: true });
   showAudioTip(AUDIO_TIP_REMINDER_MESSAGE);
   resetLeaderboardState();
 
@@ -1872,8 +1786,7 @@ function startTutorial() {
   if (gameInterval) clearInterval(gameInterval);
   gameInterval = null;
   stopMovingBirdAnimation();
-  stopLowBattery();
-
+  movingBirdsState.clear();
   foundBirds.clear();
   score = 0;
   correctStreak = 0;
@@ -1890,6 +1803,7 @@ function startTutorial() {
   isPlaying = true;
   isCountingDown = false;
   isPaused = false;
+  gameContainer.classList.remove('is-paused');
   isGuessing = false;
   currentBirdTarget = null;
   currentBirdCandidate = null;
@@ -1911,6 +1825,7 @@ function startTutorial() {
     el.classList.remove('found');
     el.classList.remove('missed');
     el.classList.remove('sighted');
+    el.classList.remove('bird-moving');
     document.getElementById(`check-${id}`).classList.remove('found');
     setBirdFlyingImage(id, false);
     updateBirdFacing(id, 1);
@@ -1971,6 +1886,7 @@ function endTutorialToGame() {
     return;
   }
 
+  birdCallAudio.unlock({ startSilent: true });
   pauseBirdCalls();
   stopMovingBirdAnimation();
   cleanupTutorialState();
@@ -1991,6 +1907,7 @@ function pauseGame() {
   }
 
   isPaused = true;
+  gameContainer.classList.add('is-paused');
   snapBeamToTarget();
   clearInterval(gameInterval);
   gameInterval = null;
@@ -2007,6 +1924,7 @@ function resumeGame() {
   }
 
   isPaused = false;
+  gameContainer.classList.remove('is-paused');
   pauseOverlay.classList.add('hidden');
 
   if (!gameScreen.classList.contains('active') || !isPlaying) {
@@ -2024,6 +1942,7 @@ function quitToHome() {
   cancelRoundCountdown();
   clearPendingEndGame();
   isPaused = false;
+  gameContainer.classList.remove('is-paused');
   pauseOverlay.classList.add('hidden');
   isPlaying = false;
   isGuessing = false;
@@ -2063,7 +1982,7 @@ function beginTimedPlay() {
   if (gameInterval) clearInterval(gameInterval);
   gameInterval = setInterval(gameLoop, 1000);
 
-  startBirdCalls();
+  startBirdCalls({ resetTime: false });
   startMovingBirdAnimation();
   showAudioTip(AUDIO_TIP_REMINDER_MESSAGE);
 }
@@ -2086,6 +2005,7 @@ function startGameLogic() {
   isPlaying = false;
   isCountingDown = true;
   isPaused = false;
+  gameContainer.classList.remove('is-paused');
   pauseOverlay.classList.add('hidden');
   isGuessing = false;
   currentBirdTarget = null;
@@ -2115,6 +2035,7 @@ function startGameLogic() {
     el.classList.remove('found');
     el.classList.remove('missed');
     el.classList.remove('sighted');
+    el.classList.remove('bird-moving');
     document.getElementById(`check-${id}`).classList.remove('found');
     setBirdFlyingImage(id, false);
     updateBirdFacing(id, 1);
@@ -2174,6 +2095,7 @@ function endGame(result) {
   clearPendingEndGame();
   cancelRoundCountdown();
   isPaused = false;
+  gameContainer.classList.remove('is-paused');
   pauseOverlay.classList.add('hidden');
   isPlaying = false;
   isGuessing = false;
@@ -2380,6 +2302,8 @@ function handlePointerDown(event) {
     return;
   }
 
+  birdCallAudio.resumeIfNeeded({ onResumed: reconcileAudioTip });
+
   const controlMode = event.pointerType === 'mouse' ? 'mouse' : 'touch';
   pointerStartPosition = { x: event.clientX, y: event.clientY };
 
@@ -2451,31 +2375,10 @@ function handlePointerCancel(event) {
 }
 
 function playActiveBirdCalls() {
-  if (birdCallNodes.size === 0) {
-    startBirdCalls();
-    return;
-  }
-
-  const resumePromise = audioContext?.resume?.();
-
-  if (resumePromise) {
-    resumePromise.then(reconcileAudioTip).catch(err => {
-      console.log('Audio context resume failed:', err);
-      showAudioTip(AUDIO_TIP_BLOCKED_MESSAGE, { persist: true });
-    });
-  }
-
-  birdCallNodes.forEach(({ audio }) => {
-    const playPromise = audio.play();
-
-    if (playPromise) {
-      playPromise.catch(err => {
-        console.log('Bird call playback failed:', err);
-        showAudioTip(AUDIO_TIP_BLOCKED_MESSAGE, { persist: true });
-      });
-    }
+  birdCallAudio.start({
+    resetTime: birdCallAudio.getSize() === 0,
+    onResumed: reconcileAudioTip,
   });
-
   updateBirdCallAudio();
 }
 
@@ -2537,6 +2440,7 @@ guessBtns.forEach(btn => {
       spawnFloatPoints(pointsEarned);
       
       // Update UI
+      setBirdFlyingImage(foundBirdId, false);
       document.getElementById(foundBirdId).classList.add('found');
       document.getElementById(`check-${foundBirdId}`).classList.add('found');
       birdsFoundCountEl.innerText = foundBirds.size;
@@ -2599,6 +2503,7 @@ updateScoreboard(true);
 startBtn.addEventListener('click', startGame);
 restartBtn.addEventListener('click', startGame);
 skipVideoBtn.addEventListener('click', () => {
+  birdCallAudio.unlock({ startSilent: true });
   transitionVideo.pause();
   showTutorial();
 });

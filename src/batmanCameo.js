@@ -4,6 +4,7 @@ const FRAME_CLIPS = BATMAN_FRAME_OUTLINES.map(outline => 'polygon(' + outline.sp
 const GRAPPLE_HANDS = [[50, 50], [50, 50], [50, 50], [77, 20], [75, 25], [80, 28], [82, 19], [82, 17], [77, 30], [50, 50], [66, 29], [76, 12]];
 const ACTOR_WIDTH = 180;
 const ACTOR_HEIGHT = 224;
+export const BATMAN_AUDIO_VOLUME = 0.65;
 
 // Prefer the quietest available part of the trees; never cover the HUD.
 export function chooseCameoPosition(width, height, birds, reserved, size = ACTOR_WIDTH) {
@@ -27,7 +28,11 @@ export function chooseCameoPosition(width, height, birds, reserved, size = ACTOR
   return best;
 }
 
-export function createBatmanCameo(container, spriteUrl) {
+export function createBatmanCameo(container, spriteUrl, {
+  audioUrl = null,
+  createAudioElement = src => new Audio(src),
+  volume = BATMAN_AUDIO_VOLUME,
+} = {}) {
   const actor = document.createElement('div');
   actor.className = 'batman-cameo';
   actor.style.width = `${ACTOR_WIDTH}px`;
@@ -42,6 +47,12 @@ export function createBatmanCameo(container, spriteUrl) {
     element.setAttribute('aria-hidden', 'true');
     container.append(element);
   }
+  const audio = audioUrl ? createAudioElement(audioUrl) : null;
+  if (audio) {
+    audio.loop = false;
+    audio.preload = 'auto';
+    audio.volume = volume;
+  }
   function showFrame(frame) {
     actor.style.backgroundPosition = ((frame % 4) / 3 * 100) + '% ' + (Math.floor(frame / 4) * 50) + '%';
     actor.style.clipPath = FRAME_CLIPS[frame];
@@ -49,16 +60,92 @@ export function createBatmanCameo(container, spriteUrl) {
   let origin = null;
   let elapsed = 0;
   let phase = 'gone';
+  let audioUnlocked = false;
+  let isPaused = false;
+
+  const isVisiblePhase = () => phase === 'firing' || phase === 'swinging';
+
+  function resetAudioTime() {
+    if (!audio) return;
+    try {
+      audio.currentTime = 0;
+    } catch {
+      return;
+    }
+  }
+
+  function stopAudio() {
+    if (!audio) return;
+    audio.pause();
+    resetAudioTime();
+  }
+
+  function startAudio() {
+    if (!audio) return;
+    audio.muted = false;
+    audio.volume = volume;
+    resetAudioTime();
+    audioUnlocked = true;
+    const playPromise = audio.play();
+    playPromise?.catch?.(() => {});
+  }
+
+  function unlock() {
+    if (!audio || audioUnlocked || isVisiblePhase()) return;
+    audioUnlocked = true;
+    audio.muted = true;
+    const finishUnlock = () => {
+      if (!isVisiblePhase()) {
+        stopAudio();
+        audio.muted = false;
+        audio.volume = volume;
+      }
+    };
+    const playPromise = audio.play();
+    if (playPromise?.then) {
+      playPromise.then(finishUnlock).catch(() => {
+        audio.muted = false;
+        if (!isVisiblePhase()) {
+          audioUnlocked = false;
+        }
+      });
+    } else {
+      finishUnlock();
+    }
+  }
+
+  function pause() {
+    isPaused = true;
+    if (audio && !audio.paused) {
+      audio.pause();
+    }
+  }
+
+  function resume() {
+    if (!isPaused) return;
+    isPaused = false;
+    if (audio && isVisiblePhase() && audio.paused) {
+      audio.muted = false;
+      audio.volume = volume;
+      const playPromise = audio.play();
+      playPromise?.catch?.(() => {});
+    }
+  }
 
   function hide() {
+    isPaused = false;
     phase = 'gone';
     actor.dataset.phase = phase;
     actor.hidden = perch.hidden = rope.hidden = true;
+    stopAudio();
   }
   hide();
 
   return {
     hide,
+    unlock,
+    pause,
+    resume,
     reset(position) {
       hide();
       if (!position) return;
@@ -75,8 +162,9 @@ export function createBatmanCameo(container, spriteUrl) {
       perch.style.top = `${origin.y + ACTOR_HEIGHT * 0.21}px`;
     },
     update(delta, beamX, beamY, radius) {
-      if (phase === 'gone') return;
-      if (phase === 'perched') {
+      if (phase === 'gone' || isPaused) return;
+      const wasPerched = phase === 'perched';
+      if (wasPerched) {
         if (Math.hypot(beamX - origin.x, beamY - origin.y) > radius) return;
         phase = 'firing';
         rope.hidden = true;
@@ -93,7 +181,11 @@ export function createBatmanCameo(container, spriteUrl) {
         actor.hidden = rope.hidden = true;
         phase = 'gone';
         actor.dataset.phase = phase;
+        stopAudio();
         return;
+      }
+      if (wasPerched) {
+        startAudio();
       }
       const anchorX = origin.x + 180;
       const anchorY = -120;

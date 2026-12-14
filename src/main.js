@@ -1,4 +1,5 @@
 import { chooseCameoPosition, createBatmanCameo } from './batmanCameo.js';
+import batmanAudioSrc from '../assets/nananana_batman.mp3';
 import batmanSpriteSrc from '../assets/batman_sprite_sheet.png';
 import { registerSW } from 'virtual:pwa-register';
 import {
@@ -63,7 +64,9 @@ const installPromptDismissBtn = document.getElementById('install-prompt-dismiss-
 const gameScreen = document.getElementById('game-screen');
 const endScreen = document.getElementById('end-screen');
 const gameContainer = document.getElementById('game-container');
-const batmanCameo = createBatmanCameo(gameContainer, batmanSpriteSrc);
+const batmanCameo = createBatmanCameo(gameContainer, batmanSpriteSrc, {
+  audioUrl: batmanAudioSrc,
+});
 const startBtn = document.getElementById('start-btn');
 const restartBtn = document.getElementById('restart-btn');
 const modeRegularBtn = document.getElementById('mode-regular-btn');
@@ -1471,6 +1474,7 @@ function openGuessModal(birdId) {
   guessModal.classList.remove('hidden');
   guessFeedback.classList.add('hidden');
   updateBirdCallAudio();
+  batmanCameo.pause();
 
   if (isTutorialActive && tutorialStep === 2 && birdId === TUTORIAL_BIRD_ID) {
     setTutorialStep(3);
@@ -1666,6 +1670,7 @@ function rectsOverlap(firstRect, secondRect) {
 function startGame() {
   requestPortableFullscreen();
   birdCallAudio.unlock({ startSilent: true });
+  batmanCameo.unlock();
   showAudioTip(AUDIO_TIP_REMINDER_MESSAGE);
   resetLeaderboardState();
 
@@ -1887,6 +1892,7 @@ function endTutorialToGame() {
   }
 
   birdCallAudio.unlock({ startSilent: true });
+  batmanCameo.unlock();
   pauseBirdCalls();
   stopMovingBirdAnimation();
   cleanupTutorialState();
@@ -1913,6 +1919,7 @@ function pauseGame() {
   gameInterval = null;
   stopMovingBirdAnimation();
   pauseBirdCalls();
+  batmanCameo.pause();
   releaseTrackedPointer(activePointerId);
   pauseOverlay.classList.remove('hidden');
   resumeBtn.focus?.();
@@ -1934,6 +1941,7 @@ function resumeGame() {
   if (gameInterval) clearInterval(gameInterval);
   gameInterval = setInterval(gameLoop, 1000);
   playActiveBirdCalls();
+  batmanCameo.resume();
   startMovingBirdAnimation();
 }
 
@@ -2450,6 +2458,7 @@ guessBtns.forEach(btn => {
       if (isGameOver(timeRemaining, foundBirds.size, TOTAL_BIRDS) === 'win') {
         endGame('win');
       } else {
+        batmanCameo.resume();
         refreshBirdCandidate();
       }
     } else {
@@ -2504,6 +2513,7 @@ startBtn.addEventListener('click', startGame);
 restartBtn.addEventListener('click', startGame);
 skipVideoBtn.addEventListener('click', () => {
   birdCallAudio.unlock({ startSilent: true });
+  batmanCameo.unlock();
   transitionVideo.pause();
   showTutorial();
 });

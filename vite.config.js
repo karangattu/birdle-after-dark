@@ -13,7 +13,7 @@ export default defineConfig({
       },
       workbox: {
         cleanupOutdatedCaches: true,
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,mp3,mp4,webmanifest}'],
+        globPatterns: ['**/*.{js,css,html,ico,png,webp,svg,jpg,jpeg,mp3,mp4,webmanifest}'],
         maximumFileSizeToCacheInBytes: 16 * 1024 * 1024,
         navigateFallback: 'index.html'
       },

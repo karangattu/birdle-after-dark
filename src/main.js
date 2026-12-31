@@ -535,6 +535,8 @@ function saveGameMode(mode) {
 function updateModeButtons() {
   modeRegularBtn.classList.toggle('active', gameMode === 'regular');
   modeExpertBtn.classList.toggle('active', gameMode === 'expert');
+  modeRegularBtn.setAttribute('aria-pressed', String(gameMode === 'regular'));
+  modeExpertBtn.setAttribute('aria-pressed', String(gameMode === 'expert'));
 }
 
 function initializeMovingBirds() {

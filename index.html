@@ -56,8 +56,14 @@
         <div id="start-high-score" class="start-high-score"></div>
         <div id="offline-badge" class="offline-badge hidden" role="status" aria-live="polite"></div>
         <div class="mode-toggle">
-          <button id="mode-regular-btn" class="mode-btn active" type="button">Regular</button>
-          <button id="mode-expert-btn" class="mode-btn" type="button">Expert</button>
+          <button id="mode-regular-btn" class="mode-btn active" type="button" aria-pressed="true">
+            <img src="/assets/birder_regular.webp" alt="" draggable="false" />
+            Regular
+          </button>
+          <button id="mode-expert-btn" class="mode-btn" type="button" aria-pressed="false">
+            <img src="/assets/birder_expert.webp" alt="" draggable="false" />
+            Expert
+          </button>
         </div>
         <button id="start-btn" class="primary-btn">Play</button>
         <button id="field-guide-btn" class="field-guide-btn" type="button">Field Guide</button>
